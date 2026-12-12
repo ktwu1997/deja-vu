@@ -36,23 +36,6 @@ const frictionRowBytes = 79
 // So this reports friction, not knowledge, and it is deliberately a small
 // claim: the same specific error, in N separate sessions.
 
-// hasFrictionLine reports whether a record holds anything friction would put in
-// its answer. The note about what a rule withheld is a sentence about that
-// answer, so a hidden session is only worth counting when it holds one.
-// The threshold friction applies to what it prints — a failure has to recur
-// across sessions — is deliberately not applied here: it cannot be, without
-// building the signature map a second time over records the reader may not see.
-// So the note counts sessions holding a failure, not sessions holding a
-// recurring one, which is the bar `how` uses for the same sentence.
-func hasFrictionLine(text string) bool {
-	for line := range strings.SplitSeq(text, "\n") {
-		if _, ok := index.FrictionLine(line); ok {
-			return true
-		}
-	}
-	return false
-}
-
 var frictionFlags = []string{"--limit", "--json", "--settle", "--unsettle"}
 
 func runFriction(dir string, args []string, stdout io.Writer) error {
@@ -304,63 +287,48 @@ func scanFriction(dir string, pol policy.Policy) (*frictionScan, error) {
 	// number from the one the note above them uses.
 	withheldOutput := map[string]bool{}
 	ignoredOutput := map[string]bool{}
-	// One pass over the record log rather than a load per session: loading by
-	// identity walks the whole log each time, which put this command at 2m46s
-	// on a 1150-session store.
-	if err := index.EachToolOutput(dir, func(meta index.SessionMeta, r index.Record) {
-		if sources.HarnessExcluded(meta.Harness) {
+	// Cached per-session friction extraction rather than scanning records.bin
+	// on every run: un-updated sessions keep their cached hits while live
+	// policy, ignore, and harness exclusions still apply at read time.
+	if err := index.EachFrictionSession(dir, func(fs index.FrictionSession) {
+		if sources.HarnessExcluded(fs.Harness) {
 			return
 		}
-		// Whether the record is withheld is decided here; whether friction
-		// would have said anything about it is decided below, and that is where
-		// the counts are taken. Counted here, they were about tool output
-		// rather than about failures: a machine whose hidden sessions only ever
-		// printed `ok 12 tests passed` was told a rule was keeping matching
-		// sessions back, and "matching" is the word the sentence uses (#2794,
-		// the sibling of #2766).
-		denied := !pol.Allows(policy.ActivationSearch, meta.Project)
-		ignored := !denied && pol.Ignored(meta.Path, meta.Project)
+		// Whether the session is withheld is decided here; whether friction
+		// would have said anything about it comes from HasFriction, which
+		// preserves the distinction between matching failures and green
+		// tool output (#2794).
+		denied := !pol.Allows(policy.ActivationSearch, fs.Project)
+		ignored := !denied && pol.Ignored(fs.Path, fs.Project)
 		if denied || ignored {
-			// Two counts, because two sentences: the note on stderr says a rule
-			// hides *matching* sessions, and the line on stdout says the
-			// sessions that *recorded tool output* are the ones a rule took
-			// away. A session whose output is all green belongs to the second
-			// and not the first.
-			hit := hasFrictionLine(r.Text)
-			key := meta.Key()
 			if denied {
-				withheldOutput[key] = true
-				if hit {
-					withheldSessions[key] = true
+				withheldOutput[fs.Key] = true
+				if fs.HasFriction {
+					withheldSessions[fs.Key] = true
 				}
 			} else {
-				ignoredOutput[key] = true
-				if hit {
-					ignoredSessions[key] = true
+				ignoredOutput[fs.Key] = true
+				if fs.HasFriction {
+					ignoredSessions[fs.Key] = true
 				}
 			}
 			return
 		}
-		key := meta.Key()
-		sessions[key] = true
-		for raw := range strings.SplitSeq(r.Text, "\n") {
-			line, sig, ok := index.FrictionSignature(raw)
-			if !ok {
-				continue
-			}
-			s := found[sig]
+		sessions[fs.Key] = true
+		for _, h := range fs.Hits {
+			s := found[h.Sig]
 			if s == nil {
-				s = &seen{sessions: map[string]bool{}, harness: map[string]bool{}, text: line}
-				found[sig] = s
+				s = &seen{sessions: map[string]bool{}, harness: map[string]bool{}, text: h.Line}
+				found[h.Sig] = s
 			}
-			s.sessions[key] = true
-			s.harness[meta.Harness] = true
-			if t := index.NewestStart([]index.SessionMeta{meta}); t.After(s.started) {
-				s.started = t
+			s.sessions[fs.Key] = true
+			s.harness[fs.Harness] = true
+			if fs.Started.After(s.started) {
+				s.started = fs.Started
 			}
-			if r.Time.After(s.last) || s.text == "" {
-				s.last = r.Time
-				s.text = line
+			if h.Time.After(s.last) || s.text == "" {
+				s.last = h.Time
+				s.text = h.Line
 			}
 		}
 	}); err != nil {

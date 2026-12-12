@@ -30,7 +30,7 @@ import (
 
 const (
 	experienceSidecarFile    = "experience.gob"
-	experienceSidecarVersion = 8
+	experienceSidecarVersion = 9
 	experienceWhyMaxRunes    = 140
 	experienceCardMaxBytes   = 220
 	maxExpSessionMessages    = 1600
@@ -3609,8 +3609,8 @@ func isPivotCandidateToken(tok string, quoted bool) bool {
 	if runes < 3 || runes > 48 {
 		return false
 	}
-	// Reject pure integers, versions, or hex hashes.
-	if isDigitsOrHex(tok) || isNumericOrVersionToken(tok) {
+	// Reject pure integers, versions, measurement tokens, or hex hashes.
+	if isDigitsOrHex(tok) || isNumericOrVersionToken(tok) || isMeasurementToken(tok) {
 		return false
 	}
 	low := strings.ToLower(tok)
@@ -4140,6 +4140,67 @@ func itemMatchesFile(itemFiles []string, queryPath string) bool {
 	return false
 }
 
+func isMeasurementToken(tok string) bool {
+	s := strings.TrimLeft(strings.ToLower(tok), "+-~")
+	if len(s) < 2 || s[0] < '0' || s[0] > '9' {
+		return false
+	}
+	digits := 0
+	i := 0
+	for i < len(s) {
+		c := s[i]
+		if c >= '0' && c <= '9' {
+			digits++
+			i++
+			continue
+		}
+		if c == '.' || c == ',' || c == '_' {
+			i++
+			continue
+		}
+		break
+	}
+	if digits == 0 || i >= len(s) {
+		return false
+	}
+	suffix := s[i:]
+	if suffix == "d" && (s == "2d" || s == "3d" || s == "4d") {
+		return false
+	}
+	switch suffix {
+	case "s", "ms", "us", "ns", "min", "sec", "hr",
+		"b", "kb", "mb", "gb", "tb", "kib", "mib", "gib", "k",
+		"bps", "kbps", "mbps", "gbps", "bpw",
+		"fps", "hz", "khz", "mhz", "ghz",
+		"px", "pt", "em", "rem", "vw", "vh",
+		"x", "%", "pct", "db", "tok", "toks", "rps", "qps", "ops",
+		"m", "h", "d":
+		return true
+	}
+	return false
+}
+
+func isGenericAncestorProject(p string) bool {
+	clean := strings.Trim(strings.ToLower(filepath.ToSlash(strings.TrimSpace(p))), "/")
+	if clean == "" || clean == "~" || clean == "root" {
+		return true
+	}
+	parts := strings.Split(clean, "/")
+	if len(parts) == 1 && (parts[0] == "users" || parts[0] == "home") {
+		return true
+	}
+	if len(parts) == 2 && (parts[0] == "users" || parts[0] == "home") {
+		return true
+	}
+	base := parts[len(parts)-1]
+	switch base {
+	case "code", "coding", "dev", "git", "goprojects", "projects", "repos",
+		"rustprojects", "pyprojects", "jsprojects", "src", "work", "workspace", "workspaces":
+		return true
+	}
+	return false
+}
+
 func projectMatchesAny(metaProject, metaPath string, want []string) bool {
 	for _, w := range want {
 		w = strings.TrimSpace(w)
@@ -4149,8 +4210,10 @@ func projectMatchesAny(metaProject, metaPath string, want []string) bool {
 		if strings.EqualFold(metaProject, w) || strings.EqualFold(filepath.Base(metaProject), filepath.Base(w)) {
 			return true
 		}
-		if metaPath != "" && projectDistance(metaProject, w) >= 0 {
-			return true
+		if metaPath != "" {
+			if d := projectDistance(metaProject, w); d == 0 || (d == 1 && !isGenericAncestorProject(metaProject)) {
+				return true
+			}
 		}
 	}
 	return false
@@ -4574,4 +4637,10 @@ var expSyntaxStopwords = map[string]bool{
 	"нужно": true, "просто": true, "будет": true, "было": true, "это": true,
 	"сессия": true, "сессии": true, "ветка": true, "ветки": true, "текст": true,
 	"задача": true, "задачи": true, "шаг": true, "шаги": true, "путь": true, "логи": true,
+	"bytes": true, "byte": true, "chars": true, "char": true, "tokens": true, "token": true,
+	"seconds": true, "second": true, "millis": true, "minutes": true, "minute": true,
+	"hours": true, "hour": true, "rows": true, "row": true,
+	"cols": true, "col": true, "percent": true, "ratio": true, "score": true, "scores": true,
+	"limit": true, "limits": true, "offset": true, "offsets": true, "batch": true,
+	"chunk": true, "chunks": true, "block": true, "blocks": true, "frame": true, "frames": true,
 }

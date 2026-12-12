@@ -2739,3 +2739,37 @@ func TestLiveSignalHygieneRegressions(t *testing.T) {
 		t.Fatalf("expected real npm install pivot bullmq -> pg-boss, got %+v", proseItems)
 	}
 }
+
+func TestStep8NoiseAndProjectFiltering(t *testing.T) {
+	rejects := []string{"120ms", "2.5gb", "512kb", "100%", "30s", "60fps", "12px", "+10ms", "~30s", "24h", "7d", "5m"}
+	for _, tok := range rejects {
+		if !isMeasurementToken(tok) || isPivotCandidateToken(tok, false) {
+			t.Fatalf("expected measurement token %q to be rejected as pivot candidate", tok)
+		}
+	}
+	nonMeasures := []string{"3d", "s3", "v8", "k8s", "redis", "postgres", "sqlite3", "utf8"}
+	for _, tok := range nonMeasures {
+		if isMeasurementToken(tok) {
+			t.Fatalf("expected non-measurement token %q not to match isMeasurementToken", tok)
+		}
+	}
+	keeps := []string{"k8s", "redis", "postgres", "sqlite3", "utf8"}
+	for _, tok := range keeps {
+		if !isPivotCandidateToken(tok, false) {
+			t.Fatalf("expected tech token %q to remain a valid pivot candidate", tok)
+		}
+	}
+
+	if projectMatchesAny("Users/alex", "/Users/alex", []string{"/Users/alex/app"}) {
+		t.Fatal("Users/alex home ancestor must not match child repo")
+	}
+	if projectMatchesAny("coding/goprojects", "/Users/alex/coding/goprojects", []string{"/Users/alex/coding/goprojects/app"}) {
+		t.Fatal("generic container ancestor coding/goprojects must not match child repo")
+	}
+	if projectMatchesAny("alex/projects", "/Users/alex/projects", []string{"/Users/alex/projects/app"}) {
+		t.Fatal("generic container ancestor alex/projects must not match child repo")
+	}
+	if !projectMatchesAny("alex/repo", "/Users/alex/repo", []string{"/Users/alex/repo/sub"}) {
+		t.Fatal("non-generic parent repo alex/repo should still match nested child /Users/alex/repo/sub")
+	}
+}

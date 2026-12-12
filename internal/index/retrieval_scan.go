@@ -202,21 +202,44 @@ func scanRecordsTextMisses(dir string, m Manifest, o query.Options, offsets []in
 			return true
 		}
 		roles := servableRoles(o)
-		if wholeLogScanned != nil {
-			roles = nil
-			keepKey = nil
-		}
-		if err := eachRecordInRolesWhere(filepath.Join(dir, "records.bin"), tablesFromManifest(m), roles, keepKey, func(r Record) {
-			if wholeLogScanned != nil {
-				wholeLogScanned()
-			}
+		onRecord := func(r Record) {
 			if matcher.matches(r) {
 				add(r)
 			} else {
 				misses++
 			}
-		}); err != nil {
-			return nil, 0, err
+		}
+		recordsPath := filepath.Join(dir, "records.bin")
+		tables := tablesFromManifest(m)
+		var scanErr error
+		if wholeLogScanned != nil {
+			scanErr = eachRecordInRolesWhere(recordsPath, tables, nil, nil, func(r Record) {
+				wholeLogScanned()
+				onRecord(r)
+			})
+		} else {
+			want := make(map[string]bool)
+			for k := range m.Sessions {
+				if keepKey(k) {
+					want[k] = true
+				}
+			}
+			if len(want) == 0 {
+				f, err := openRecordFile(recordsPath, tables)
+				if err != nil {
+					return nil, 0, err
+				}
+				_ = f.Close()
+				return nil, 0, nil
+			}
+			if len(m.Sessions) > 0 && int64(len(want))*offsetsWalkShare <= int64(len(m.Sessions)) {
+				scanErr = eachRecordForKeysInRoles(recordsPath, tables, want, roles, onRecord)
+			} else {
+				scanErr = eachRecordInRolesWhere(recordsPath, tables, roles, func(k string) bool { return want[k] }, onRecord)
+			}
+		}
+		if scanErr != nil {
+			return nil, 0, scanErr
 		}
 	}
 	out := make([]model.Session, 0, len(by))
