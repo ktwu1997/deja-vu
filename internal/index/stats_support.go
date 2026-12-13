@@ -84,7 +84,7 @@ func LoadSessionsForKeys(dir string, keys []string, o query.Options) ([]model.Se
 
 	roles := servableRoles(o)
 	out, err := sessionsForMetasInWindowedTail(dir, m, metas, roles, nil, 0)
-	for attempt := 0; attempt < sessionRereads; attempt++ {
+	for range sessionRereads {
 		if err != nil && !IsCorrupt(err) {
 			break
 		}

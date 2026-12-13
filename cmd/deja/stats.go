@@ -281,7 +281,7 @@ func runStats(dir string, args []string) error {
 			usedCache = true
 			cachedSpans = spanMap
 			var keptSummaries []stats.SessionSummary
-			report, keptSummaries = buildStatsReportFromSummaries(summaries, a, true)
+			report, keptSummaries = buildStatsReportFromSummaries(summaries, a)
 			if filtered {
 				keptKeys = make(map[string]bool)
 				for _, s := range stats.FilterSummaries(keptSummaries, options) {

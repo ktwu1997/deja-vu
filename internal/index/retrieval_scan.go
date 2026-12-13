@@ -116,6 +116,67 @@ func scanRecordsWithVariants(dir string, m Manifest, o query.Options, offsets []
 	return ss, err
 }
 
+func scanRecordsAtOffsets(dir string, m Manifest, offsets []int64, onRecord func(Record)) error {
+	f, err := openIndexFile(filepath.Join(dir, "records.bin"))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	offsets = sortedUniqueOffsets(offsets)
+	return eachRecordAt(f, offsets, tablesFromManifest(m), onRecord)
+}
+
+func matchingScanKeys(m Manifest, o query.Options) map[string]bool {
+	pol := policy.Load()
+	excluded := excludedHarnesses()
+	want := make(map[string]bool)
+	for k, meta := range m.Sessions {
+		if metaIgnoredOrExcluded(pol, excluded, meta) || o.ExcludeSessions[meta.ID] {
+			continue
+		}
+		if o.Harness != "" && !harnessMatches(meta.Harness, o.Harness) {
+			continue
+		}
+		if !query.ProjectAnyMatches(meta.Project, meta.From, o.ProjectWants()) {
+			continue
+		}
+		if !fromMatches(meta.From, o.From) {
+			continue
+		}
+		if o.Since > 0 && meta.Updated.Before(o.Clock().Add(-o.Since)) {
+			continue
+		}
+		want[k] = true
+	}
+	return want
+}
+
+func scanRecordsWithoutOffsets(dir string, m Manifest, o query.Options, onRecord func(Record)) (bool, error) {
+	recordsPath := filepath.Join(dir, "records.bin")
+	tables := tablesFromManifest(m)
+	if wholeLogScanned != nil {
+		err := eachRecordInRolesWhere(recordsPath, tables, nil, nil, func(r Record) {
+			wholeLogScanned()
+			onRecord(r)
+		})
+		return false, err
+	}
+	want := matchingScanKeys(m, o)
+	if len(want) == 0 {
+		f, err := openRecordFile(recordsPath, tables)
+		if err != nil {
+			return false, err
+		}
+		_ = f.Close()
+		return true, nil
+	}
+	roles := servableRoles(o)
+	if len(m.Sessions) > 0 && int64(len(want))*offsetsWalkShare <= int64(len(m.Sessions)) {
+		return false, eachRecordForKeysInRoles(recordsPath, tables, want, roles, onRecord)
+	}
+	return false, eachRecordInRolesWhere(recordsPath, tables, roles, func(k string) bool { return want[k] }, onRecord)
+}
+
 // scanRecordsTextMisses is scanRecordsWithVariants that also counts the
 // records read that do not pass the text check: none, and every session the
 // read dropped was dropped for its role or the caller's filters, not because
@@ -163,83 +224,24 @@ func scanRecordsTextMisses(dir string, m Manifest, o query.Options, offsets []in
 	// and this loop runs over every record a query without postings reaches
 	// (#1885).
 	matcher := newRecordMatcher(o, variants)
-	if len(offsets) > 0 {
-		f, err := openIndexFile(filepath.Join(dir, "records.bin"))
-		if err != nil {
-			return nil, 0, err
+	onRecord := func(r Record) {
+		if matcher.matches(r) {
+			add(r)
+		} else {
+			misses++
 		}
-		defer func() { _ = f.Close() }()
-		offsets = sortedUniqueOffsets(offsets)
-		if err := eachRecordAt(f, offsets, tablesFromManifest(m), func(r Record) {
-			if matcher.matches(r) {
-				add(r)
-			} else {
-				misses++
-			}
-		}); err != nil {
+	}
+	if len(offsets) > 0 {
+		if err := scanRecordsAtOffsets(dir, m, offsets, onRecord); err != nil {
 			return nil, 0, err
 		}
 	} else {
-		pol := policy.Load()
-		excluded := excludedHarnesses()
-		keepKey := func(k string) bool {
-			meta, ok := m.Sessions[k]
-			if !ok || metaIgnoredOrExcluded(pol, excluded, meta) || o.ExcludeSessions[meta.ID] {
-				return false
-			}
-			if o.Harness != "" && !harnessMatches(meta.Harness, o.Harness) {
-				return false
-			}
-			if !query.ProjectAnyMatches(meta.Project, meta.From, o.ProjectWants()) {
-				return false
-			}
-			if !fromMatches(meta.From, o.From) {
-				return false
-			}
-			if o.Since > 0 && meta.Updated.Before(o.Clock().Add(-o.Since)) {
-				return false
-			}
-			return true
+		empty, err := scanRecordsWithoutOffsets(dir, m, o, onRecord)
+		if err != nil {
+			return nil, 0, err
 		}
-		roles := servableRoles(o)
-		onRecord := func(r Record) {
-			if matcher.matches(r) {
-				add(r)
-			} else {
-				misses++
-			}
-		}
-		recordsPath := filepath.Join(dir, "records.bin")
-		tables := tablesFromManifest(m)
-		var scanErr error
-		if wholeLogScanned != nil {
-			scanErr = eachRecordInRolesWhere(recordsPath, tables, nil, nil, func(r Record) {
-				wholeLogScanned()
-				onRecord(r)
-			})
-		} else {
-			want := make(map[string]bool)
-			for k := range m.Sessions {
-				if keepKey(k) {
-					want[k] = true
-				}
-			}
-			if len(want) == 0 {
-				f, err := openRecordFile(recordsPath, tables)
-				if err != nil {
-					return nil, 0, err
-				}
-				_ = f.Close()
-				return nil, 0, nil
-			}
-			if len(m.Sessions) > 0 && int64(len(want))*offsetsWalkShare <= int64(len(m.Sessions)) {
-				scanErr = eachRecordForKeysInRoles(recordsPath, tables, want, roles, onRecord)
-			} else {
-				scanErr = eachRecordInRolesWhere(recordsPath, tables, roles, func(k string) bool { return want[k] }, onRecord)
-			}
-		}
-		if scanErr != nil {
-			return nil, 0, scanErr
+		if empty {
+			return nil, 0, nil
 		}
 	}
 	out := make([]model.Session, 0, len(by))

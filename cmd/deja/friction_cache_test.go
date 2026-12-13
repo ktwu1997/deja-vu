@@ -85,8 +85,8 @@ func TestFrictionScanCacheParityPolicyAndAppend(t *testing.T) {
 	}
 
 	// Live ignore toggle must distinguish green tool output from friction hits.
-	if err := os.WriteFile(policyPath, []byte(`{"ignore":["*beta*"]}`), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(policyPath, []byte(`{"ignore":["*beta*"]}`), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	ignoredBeta, err := scanFriction(dir, policy.Load())
 	if err != nil {
@@ -96,8 +96,8 @@ func TestFrictionScanCacheParityPolicyAndAppend(t *testing.T) {
 		t.Fatalf("beta ignore mismatch: %+v", ignoredBeta)
 	}
 
-	if err := os.WriteFile(policyPath, []byte(`{"ignore":["*alpha*"]}`), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(policyPath, []byte(`{"ignore":["*alpha*"]}`), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	ignoredAlpha, err := scanFriction(dir, policy.Load())
 	if err != nil {
@@ -108,8 +108,8 @@ func TestFrictionScanCacheParityPolicyAndAppend(t *testing.T) {
 	}
 
 	// Live activation deny rule must withhold matching sessions and output counts.
-	if err := os.WriteFile(policyPath, []byte(`{"activations":{"search":{"*":false}}}`), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(policyPath, []byte(`{"activations":{"search":{"*":false}}}`), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	deniedAll, err := scanFriction(dir, policy.Load())
 	if err != nil {
@@ -120,8 +120,8 @@ func TestFrictionScanCacheParityPolicyAndAppend(t *testing.T) {
 	}
 
 	// Live harness exclusion applies without re-indexing.
-	if err := os.WriteFile(policyPath, []byte(`{}`), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(policyPath, []byte(`{}`), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	t.Setenv("DEJA_EXCLUDE_HARNESSES", "claude")
 	excluded, err := scanFriction(dir, policy.Load())
@@ -135,8 +135,8 @@ func TestFrictionScanCacheParityPolicyAndAppend(t *testing.T) {
 
 	// Incremental append updates only the newly added session count.
 	writeFrictionClaudeSession(t, alphaDir, "f-a4", "/Users/alex/alpha", "widget-probe", errLine, base.Add(4*time.Hour))
-	if err := index.Ensure(dir, "", false, nil); err != nil {
-		t.Fatalf("incremental index.Ensure: %v", err)
+	if ensureErr := index.Ensure(dir, "", false, nil); ensureErr != nil {
+		t.Fatalf("incremental index.Ensure: %v", ensureErr)
 	}
 	appended, err := scanFriction(dir, policy.Load())
 	if err != nil {

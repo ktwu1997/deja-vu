@@ -201,7 +201,7 @@ func aggregateCachedSpans(visible map[string]statsSpanEntry, filterKeys map[stri
 	return spans, len(seen)
 }
 
-func buildStatsReportFromSummaries(ss []stats.SessionSummary, a statsArgs, checkPreserved bool) (stats.Report, []stats.SessionSummary) {
+func buildStatsReportFromSummaries(ss []stats.SessionSummary, a statsArgs) (stats.Report, []stats.SessionSummary) {
 	pol := policy.Load()
 	kept := make([]stats.SessionSummary, 0, len(ss))
 	var withheld []stats.SessionSummary
@@ -218,15 +218,13 @@ func buildStatsReportFromSummaries(ss []stats.SessionSummary, a statsArgs, check
 	}
 	filtered := stats.FilterSummaries(kept, a.options)
 	report := stats.BuildFromSummaries(filtered, time.Now())
-	if checkPreserved {
-		for _, s := range filtered {
-			if !model.IsImportedProject(s.Project) && transcriptGone(model.Session{
-				ID:      s.ID,
-				Harness: s.Harness,
-				Path:    s.Path,
-			}) {
-				report.PreservedSessions++
-			}
+	for _, s := range filtered {
+		if !model.IsImportedProject(s.Project) && transcriptGone(model.Session{
+			ID:      s.ID,
+			Harness: s.Harness,
+			Path:    s.Path,
+		}) {
+			report.PreservedSessions++
 		}
 	}
 	report.PolicyWithheld = policyHidden

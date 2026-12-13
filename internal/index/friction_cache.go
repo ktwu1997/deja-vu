@@ -117,6 +117,114 @@ type frictionCacheFileData struct {
 	Entries     map[string]frictionCacheEntry
 }
 
+type frictionAccum struct {
+	hasOutput   bool
+	hasFriction bool
+	hits        map[uint64]FrictionHit
+}
+
+func (acc *frictionAccum) addRecord(r Record) {
+	acc.hasOutput = true
+	for raw := range strings.SplitSeq(r.Text, "\n") {
+		line, sig, ok := FrictionSignature(raw)
+		if !ok {
+			continue
+		}
+		acc.hasFriction = true
+		if acc.hits == nil {
+			acc.hits = make(map[uint64]FrictionHit)
+		}
+		acc.addHit(sig, line, r.Time)
+	}
+}
+
+func (acc *frictionAccum) addHit(sig uint64, line string, t time.Time) {
+	cur, exists := acc.hits[sig]
+	if exists && !t.After(cur.Time) && cur.Line != "" {
+		return
+	}
+	if !t.IsZero() {
+		t = t.Local()
+	}
+	acc.hits[sig] = FrictionHit{
+		Sig:  sig,
+		Line: line,
+		Time: t,
+	}
+}
+
+func frictionSessionFromAccum(k string, meta SessionMeta, acc *frictionAccum) FrictionSession {
+	started := NewestStart([]SessionMeta{meta})
+	if !started.IsZero() {
+		started = started.UTC()
+	}
+	fs := FrictionSession{
+		Key:     k,
+		Ord:     meta.Ord,
+		Harness: meta.Harness,
+		Project: meta.Project,
+		Path:    meta.Path,
+		Started: started,
+	}
+	if acc == nil {
+		return fs
+	}
+	fs.HasOutput = acc.hasOutput
+	fs.HasFriction = acc.hasFriction
+	if len(acc.hits) == 0 {
+		return fs
+	}
+	fs.Hits = make([]FrictionHit, 0, len(acc.hits))
+	for _, h := range acc.hits {
+		fs.Hits = append(fs.Hits, h)
+	}
+	slices.SortFunc(fs.Hits, func(a, b FrictionHit) int {
+		return cmp.Compare(a.Sig, b.Sig)
+	})
+	return fs
+}
+
+func refreshMissingFrictionEntries(dir string, m Manifest, needKeys map[string]bool, entries map[string]frictionCacheEntry) error {
+	byKey := make(map[string]*frictionAccum, len(needKeys))
+	before := manifestStamp(dir)
+	recordsPath := filepath.Join(dir, "records.bin")
+	tables := tablesFromManifest(m)
+	roles := map[string]bool{roleToolOutput: true}
+
+	onRecord := func(r Record) {
+		acc := byKey[r.Key]
+		if acc == nil {
+			acc = &frictionAccum{}
+			byKey[r.Key] = acc
+		}
+		acc.addRecord(r)
+	}
+
+	var walkErr error
+	if len(m.Sessions) > 0 && int64(len(needKeys))*offsetsWalkShare <= int64(len(m.Sessions)) {
+		walkErr = eachRecordForKeysInRoles(recordsPath, tables, needKeys, roles, onRecord)
+	} else {
+		walkErr = eachRecordInRolesWhere(recordsPath, tables, roles, func(k string) bool { return needKeys[k] }, onRecord)
+	}
+	if walkErr != nil {
+		return walkErr
+	}
+	if manifestStamp(dir) != before {
+		if after, readErr := readVisibleManifest(dir); readErr == nil && after.Generation != m.Generation {
+			return errors.New("the index was rebuilt while this read was in flight — run it again")
+		}
+	}
+
+	for k := range needKeys {
+		meta := m.Sessions[k]
+		entries[k] = frictionCacheEntry{
+			Stamp:   sessionStampFor(meta),
+			Session: frictionSessionFromAccum(k, meta, byKey[k]),
+		}
+	}
+	return nil
+}
+
 // EachFrictionSession streams cached per-session friction summaries for every
 // visible session that holds tool-output records. Only newly added or modified
 // sessions are scanned from records.bin; live policy and harness filters stay
@@ -166,95 +274,8 @@ func EachFrictionSession(dir string, fn func(FrictionSession)) error {
 	}
 
 	if len(needKeys) > 0 {
-		type accum struct {
-			hasOutput   bool
-			hasFriction bool
-			hits        map[uint64]FrictionHit
-		}
-		byKey := make(map[string]*accum, len(needKeys))
-		before := manifestStamp(dir)
-		recordsPath := filepath.Join(dir, "records.bin")
-		tables := tablesFromManifest(m)
-		roles := map[string]bool{roleToolOutput: true}
-
-		onRecord := func(r Record) {
-			acc := byKey[r.Key]
-			if acc == nil {
-				acc = &accum{}
-				byKey[r.Key] = acc
-			}
-			acc.hasOutput = true
-			for raw := range strings.SplitSeq(r.Text, "\n") {
-				line, sig, ok := FrictionSignature(raw)
-				if !ok {
-					continue
-				}
-				acc.hasFriction = true
-				if acc.hits == nil {
-					acc.hits = make(map[uint64]FrictionHit)
-				}
-				cur, exists := acc.hits[sig]
-				if !exists || r.Time.After(cur.Time) || cur.Line == "" {
-					t := r.Time
-					if !t.IsZero() {
-						t = t.Local()
-					}
-					acc.hits[sig] = FrictionHit{
-						Sig:  sig,
-						Line: line,
-						Time: t,
-					}
-				}
-			}
-		}
-
-		var walkErr error
-		if len(m.Sessions) > 0 && int64(len(needKeys))*offsetsWalkShare <= int64(len(m.Sessions)) {
-			walkErr = eachRecordForKeysInRoles(recordsPath, tables, needKeys, roles, onRecord)
-		} else {
-			walkErr = eachRecordInRolesWhere(recordsPath, tables, roles, func(k string) bool { return needKeys[k] }, onRecord)
-		}
-		if walkErr != nil {
-			return walkErr
-		}
-		if manifestStamp(dir) != before {
-			if after, readErr := readVisibleManifest(dir); readErr == nil && after.Generation != m.Generation {
-				return errors.New("the index was rebuilt while this read was in flight — run it again")
-			}
-		}
-
-		for k := range needKeys {
-			meta := m.Sessions[k]
-			acc := byKey[k]
-			started := NewestStart([]SessionMeta{meta})
-			if !started.IsZero() {
-				started = started.UTC()
-			}
-			fs := FrictionSession{
-				Key:     k,
-				Ord:     meta.Ord,
-				Harness: meta.Harness,
-				Project: meta.Project,
-				Path:    meta.Path,
-				Started: started,
-			}
-			if acc != nil {
-				fs.HasOutput = acc.hasOutput
-				fs.HasFriction = acc.hasFriction
-				if len(acc.hits) > 0 {
-					fs.Hits = make([]FrictionHit, 0, len(acc.hits))
-					for _, h := range acc.hits {
-						fs.Hits = append(fs.Hits, h)
-					}
-					slices.SortFunc(fs.Hits, func(a, b FrictionHit) int {
-						return cmp.Compare(a.Sig, b.Sig)
-					})
-				}
-			}
-			entries[k] = frictionCacheEntry{
-				Stamp:   sessionStampFor(meta),
-				Session: fs,
-			}
+		if refreshErr := refreshMissingFrictionEntries(dir, m, needKeys, entries); refreshErr != nil {
+			return refreshErr
 		}
 		dirty = true
 	}

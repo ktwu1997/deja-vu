@@ -29,7 +29,7 @@ func TestWornSessionsSinceDeduplicatesByInto(t *testing.T) {
 		{Time: t0.Add(5 * time.Minute), Kind: KindRecall, SessionIDs: []string{"s2"}, Into: ""},
 		{Time: t0.Add(6 * time.Minute), Kind: KindContext, SessionIDs: []string{"s2"}, Into: ""},
 	}
-	var lines []string
+	lines := make([]string, 0, len(evs))
 	for _, e := range evs {
 		b, err := json.Marshal(e)
 		if err != nil {

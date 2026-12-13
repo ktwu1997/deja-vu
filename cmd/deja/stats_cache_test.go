@@ -91,7 +91,7 @@ func TestStatsCacheParityPolicyAndAppend(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stats-cache.gob missing after cold load: %v", err)
 	}
-	coldReport, coldKept := buildStatsReportFromSummaries(coldSummaries, argsAll, true)
+	coldReport, coldKept := buildStatsReportFromSummaries(coldSummaries, argsAll)
 	if !reflect.DeepEqual(oracleReport, coldReport) {
 		t.Fatalf("cold cached report != oracle:\noracle=%+v\ncached=%+v", oracleReport, coldReport)
 	}
@@ -123,14 +123,14 @@ func TestStatsCacheParityPolicyAndAppend(t *testing.T) {
 	// Filtered parity (--project repo-a).
 	argsProj := statsArgs{options: search.Options{Project: "repo-a"}}
 	oracleProj, _ := buildStatsReport(oracleSessions, argsProj, true)
-	cachedProj, _ := buildStatsReportFromSummaries(warmSummaries, argsProj, true)
+	cachedProj, _ := buildStatsReportFromSummaries(warmSummaries, argsProj)
 	if !reflect.DeepEqual(oracleProj, cachedProj) {
 		t.Fatalf("filtered report mismatch:\noracle=%+v\ncached=%+v", oracleProj, cachedProj)
 	}
 
 	// Live ignore rule takes effect immediately on warm cache.
-	if err := os.WriteFile(policyPath, []byte(`{"ignore":["*repo-b*"]}`), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(policyPath, []byte(`{"ignore":["*repo-b*"]}`), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	ignoredSummaries, err := loadStatsSummaries(dir)
 	if err != nil {
@@ -141,29 +141,29 @@ func TestStatsCacheParityPolicyAndAppend(t *testing.T) {
 	}
 
 	// Live activation deny rule sets EmptiedByPolicy + PolicyWithheld without rebuild.
-	if err := os.WriteFile(policyPath, []byte(`{"activations":{"search":{"*":false}}}`), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(policyPath, []byte(`{"activations":{"search":{"*":false}}}`), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	deniedSummaries, err := loadStatsSummaries(dir)
 	if err != nil {
 		t.Fatalf("loadStatsSummaries with policy deny: %v", err)
 	}
-	deniedReport, _ := buildStatsReportFromSummaries(deniedSummaries, argsAll, true)
+	deniedReport, _ := buildStatsReportFromSummaries(deniedSummaries, argsAll)
 	if !deniedReport.EmptiedByPolicy || deniedReport.PolicyWithheld != 3 || deniedReport.TotalSessions != 0 {
 		t.Fatalf("denied report mismatch: %+v", deniedReport)
 	}
 
 	// Restore policy and incrementally append another session.
-	if err := os.WriteFile(policyPath, []byte(`{}`), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(policyPath, []byte(`{}`), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	_ = policy.Load()
 	writeStatsClaudeSession(t, repoB, "s-b2", "/Users/alex/repo-b", now.Add(-30*time.Minute),
 		"check nginx upstream timeout",
 		"increased proxy_read_timeout",
 		"")
-	if err := index.Ensure(dir, "", false, nil); err != nil {
-		t.Fatalf("incremental index.Ensure: %v", err)
+	if ensureErr := index.Ensure(dir, "", false, nil); ensureErr != nil {
+		t.Fatalf("incremental index.Ensure: %v", ensureErr)
 	}
 	afterAppendOracleSessions, err := index.SearchWithRecovery(dir, search.Options{All: true, StubToolOutput: true}, io.Discard)
 	if err != nil {
@@ -174,7 +174,7 @@ func TestStatsCacheParityPolicyAndAppend(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadStatsSummaries after append: %v", err)
 	}
-	afterCached, _ := buildStatsReportFromSummaries(afterSummaries, argsAll, true)
+	afterCached, _ := buildStatsReportFromSummaries(afterSummaries, argsAll)
 	if afterCached.TotalSessions != 4 || !reflect.DeepEqual(afterOracle, afterCached) {
 		t.Fatalf("after append mismatch:\noracle=%+v\ncached=%+v", afterOracle, afterCached)
 	}
@@ -263,7 +263,7 @@ func TestStatsCacheSpanInventoryParityFilterAndAppend(t *testing.T) {
 
 	// 3. Filtered parity (--project repo-a).
 	argsProj := statsArgs{options: search.Options{Project: "repo-a"}}
-	_, keptSummaries := buildStatsReportFromSummaries(summariesWarm, argsProj, true)
+	_, keptSummaries := buildStatsReportFromSummaries(summariesWarm, argsProj)
 	keptKeys := map[string]bool{}
 	for _, s := range stats.FilterSummaries(keptSummaries, argsProj.options) {
 		keptKeys[s.Key] = true
@@ -278,8 +278,8 @@ func TestStatsCacheSpanInventoryParityFilterAndAppend(t *testing.T) {
 	}
 
 	// 4. Live ignore rule applied after cache build affects results without rebuild.
-	if err := os.WriteFile(policyPath, []byte(`{"ignore":["*repo-b*"]}`), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(policyPath, []byte(`{"ignore":["*repo-b*"]}`), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	_, ignoredVisible, err := loadStatsCached(dir)
 	if err != nil {
@@ -295,15 +295,15 @@ func TestStatsCacheSpanInventoryParityFilterAndAppend(t *testing.T) {
 	}
 
 	// 5. Incremental append updates cached spans in lockstep with oracle.
-	if err := os.WriteFile(policyPath, []byte(`{}`), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(policyPath, []byte(`{}`), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	_ = policy.Load()
 	writeStatsClaudeEditSession(t, repoB, "edit-b2", "/Users/alex/repo-b", now.Add(-1*time.Hour),
 		"patch worker pool size",
 		[]string{"/Users/alex/repo-b/worker.go"})
-	if err := index.Ensure(dir, "", false, nil); err != nil {
-		t.Fatalf("incremental index.Ensure: %v", err)
+	if ensureErr := index.Ensure(dir, "", false, nil); ensureErr != nil {
+		t.Fatalf("incremental index.Ensure: %v", ensureErr)
 	}
 	_, appendVisible, err := loadStatsCached(dir)
 	if err != nil {

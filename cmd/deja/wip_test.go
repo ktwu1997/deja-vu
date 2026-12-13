@@ -166,8 +166,8 @@ func TestWipForLazyLoadMatchesFullScanAndSkipsNonHandover(t *testing.T) {
 	}
 
 	// Verify policy Hidden count parity without loading session bodies.
-	if err := os.WriteFile(policyPath, []byte(`{"activations":{"search":{"*":false}}}`), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(policyPath, []byte(`{"activations":{"search":{"*":false}}}`), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	t.Setenv("CLAUDE_PROJECT_DIR", "/Users/alex/demo")
 	hiddenRes, err := wipSessionFor(dir, "", "", policy.ActivationSearch)
